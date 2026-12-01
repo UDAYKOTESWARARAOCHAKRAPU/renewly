@@ -1,12 +1,17 @@
 import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+import api from '../../../api';
 
 interface Document {
-  name: string;
-  type: string;
-  expiry: string;
-  status?: 'valid' | 'soon' | 'expired';
+expiry: string|number|Date;
+name: any;
+type: string;
+  DocumentID: number;
+  Title: string;
+  DocType: string;
+  ExpiryDate: string;
+  status?: 'soon' | 'expired';
 }
 
 @Component({
@@ -17,52 +22,115 @@ interface Document {
   styleUrls: ['./home.component.css']
 })
 export class HomeComponent implements OnInit {
+
   username = 'User';
-  documents: Document[] = []; // Will only hold expired and soon documents
+  documents: Document[] = [];
+
   validCount = 0;
   expiringCount = 0;
   expiredCount = 0;
   totalCount = 0;
 
-  ngOnInit(): void {
+  userId: number | null = null;
+
+  constructor(private router: Router) {}
+
+  async ngOnInit(): Promise<void> {
+    const token = localStorage.getItem('token');
+    if (!token) {
+      this.router.navigate(['/login']);
+      return;
+    }
+
+    // Username from local profile (frontend-only)
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
-    if (userInfo && userInfo.fullName) {
+    if (userInfo?.fullName) {
       this.username = userInfo.fullName;
     }
 
-    this.loadDocuments();
-  }
-
-  loadDocuments() {
-    const docs: Document[] = JSON.parse(localStorage.getItem('documents') || '[]');
-    let valid = 0, soon = 0, expired = 0;
-
-    const filteredDocs = docs.map(doc => {
-      const today = new Date();
-      const expiry = new Date(doc.expiry);
-      let status: 'valid' | 'soon' | 'expired' = 'valid';
-
-      if (expiry < today) {
-        status = 'expired';
-        expired++;
-      } else if ((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24) <= 7) {
-        status = 'soon';
-        soon++;
-      } else {
-        status = 'valid';
-        valid++;
+    // Get userId
+    const uid = localStorage.getItem('user_id');
+    if (uid) {
+      this.userId = +uid;
+    } else {
+      try {
+        const payload = JSON.parse(atob(token.split('.')[1]));
+        this.userId = payload.identity || payload.sub;
+        if (this.userId) {
+          localStorage.setItem('user_id', String(this.userId));
+        }
+      } catch (e) {
+        console.error('JWT decode failed', e);
+        localStorage.clear();
+        this.router.navigate(['/login']);
+        return;
       }
+    }
 
-      return { ...doc, status };
-    }).filter(doc => doc.status !== 'valid'); // Keep only expired and soon documents
+    if (!this.userId) {
+      localStorage.clear();
+      this.router.navigate(['/login']);
+      return;
+    }
 
-    this.documents = filteredDocs;
-    this.totalCount = docs.length;
-    this.validCount = valid;
-    this.expiringCount = soon;
-    this.expiredCount = expired;
+    await this.loadStats();
+    await this.loadDocuments();
   }
 
+  // 🔹 Load dashboard stats
+  async loadStats() {
+    try {
+      const response = await api.get('/stats', {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        },
+      });
+
+      this.totalCount = response.data.total_documents;
+      this.validCount = response.data.valid_documents;
+      this.expiringCount = response.data.expiring_documents;
+      this.expiredCount = response.data.expired_documents;
+
+    } catch (error) {
+      console.error('Failed to load stats:', error);
+    }
+  }
+
+  // 🔹 Load expired & expiring documents
+  async loadDocuments() {
+    if (!this.userId) return;
+
+    try {
+      const response = await api.get(`/home/${this.userId}`, {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        },
+      });
+
+      const expiredDocs = response.data.expired_documents.map((d: any) => ({
+        DocumentID: d.DocumentID,
+        Title: d.Title,
+        DocType: d.DocType,
+        ExpiryDate: d.ExpiryDate,
+        status: 'expired' as const,
+      }));
+
+      const expiringDocs = response.data.expiring_documents.map((d: any) => ({
+        DocumentID: d.DocumentID,
+        Title: d.Title,
+        DocType: d.DocType,
+        ExpiryDate: d.ExpiryDate,
+        status: 'soon' as const,
+      }));
+
+      this.documents = [...expiredDocs, ...expiringDocs];
+
+    } catch (error) {
+      console.error('Failed to load documents:', error);
+    }
+  }
+
+  // 🔹 Icons (same as before)
   getDocIcon(type: string) {
     switch (type) {
       case 'ID': return 'fa-id-card';
@@ -73,25 +141,31 @@ export class HomeComponent implements OnInit {
     }
   }
 
+  // 🔹 View document
   viewDocument(doc: Document) {
-    alert(`Viewing document: ${doc.name}`);
-    // Implement view logic here
+    alert(`Viewing document: ${doc.Title}`);
+    // Later: navigate to document viewer
   }
 
-  deleteDocument(index: number) {
-    if (confirm('Are you sure you want to delete this document?')) {
-      this.documents.splice(index, 1);
-      localStorage.setItem('documents', JSON.stringify([...this.documents, ...this.getValidDocuments()]));
-      this.loadDocuments();
+  // 🔹 Delete document (backend)
+  async deleteDocument(index: number) {
+    const doc = this.documents[index];
+    if (!confirm('Are you sure you want to delete this document?')) return;
+
+    try {
+      await api.delete(`/documents/${doc.DocumentID}`, {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        },
+      });
+
+      alert('Document deleted');
+      await this.loadStats();
+      await this.loadDocuments();
+
+    } catch (error) {
+      console.error('Failed to delete document:', error);
+      alert('Failed to delete document');
     }
-  }
-
-  private getValidDocuments(): Document[] {
-    const docs: Document[] = JSON.parse(localStorage.getItem('documents') || '[]');
-    return docs.filter(doc => {
-      const today = new Date();
-      const expiry = new Date(doc.expiry);
-      return expiry >= today && (expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24) > 7;
-    });
   }
 }

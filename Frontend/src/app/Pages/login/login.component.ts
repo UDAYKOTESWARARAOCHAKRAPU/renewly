@@ -31,6 +31,7 @@ export class LoginComponent {
       return;
     }
     alert('OTP sent to ' + this.mobile);
+    
     this.openModal();
   }
 
@@ -51,7 +52,11 @@ export class LoginComponent {
   }
 
 async verifyOtp() {
+  
   const storedOtp = localStorage.getItem('otp');
+  console.log('====================================');
+  console.log(storedOtp);
+  console.log('====================================');
   if (!/^\d{6}$/.test(this.otp)) {
     alert('Please enter a valid 6-digit OTP.');
     return;

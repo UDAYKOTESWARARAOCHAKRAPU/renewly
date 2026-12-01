@@ -50,7 +50,7 @@ def send_otp():
     # TODO: Integrate SMS API here
     print(f"DEBUG: OTP for {phone_number} is {otp}")
 
-    return jsonify({"msg": f"OTP sent to {phone_number}"}), 200
+    return jsonify({"msg": f"OTP sent to {phone_number},{otp}"}), 200
 
 
 @auth_bp.route("/verify-otp", methods=["POST"])
